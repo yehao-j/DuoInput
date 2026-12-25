@@ -3,4 +3,5 @@ build/
 *.app/
 selftest*.txt
 mac/.sign-identity
+windows/.deploy-target
 var/

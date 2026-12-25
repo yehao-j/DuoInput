@@ -13,14 +13,17 @@ SIGNFLAGS=(--timestamp=none)
 
 rm -rf build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-# Apple 芯片和 Intel 各编一份，合成通用版
-for arch in arm64 x86_64; do
+# 默认 Apple 芯片和 Intel 各编一份合成通用版；本地快速部署可用 DUO_MAC_ARCHS 指定只编本机架构
+ARCHS="${DUO_MAC_ARCHS:-arm64 x86_64}"
+BINS=()
+for arch in $ARCHS; do
   swiftc -O -swift-version 5 -target $arch-apple-macos13.0 \
     -module-name DuoInput \
     Sources/*.swift \
     -o "build/DuoInput-$arch"
+  BINS+=("build/DuoInput-$arch")
 done
-lipo -create build/DuoInput-arm64 build/DuoInput-x86_64 -output "$APP/Contents/MacOS/DuoInput"
+lipo -create "${BINS[@]}" -output "$APP/Contents/MacOS/DuoInput"
 rm -f build/DuoInput-arm64 build/DuoInput-x86_64
 cp Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
