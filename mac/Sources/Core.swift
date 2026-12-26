@@ -98,7 +98,7 @@ final class Core: NSObject, PeerConnDelegate {
             Log.i("解锁")
         }
         server.delegate = self
-        server.start()
+        if !settings.connectionPaused { server.start() }
         installTap()
         heartbeat = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(heartbeat!, forMode: .common)
@@ -597,9 +597,24 @@ final class Core: NSObject, PeerConnDelegate {
         ui.update()
     }
 
+    func toggleConnection() {
+        settings.connectionPaused.toggle()
+        if settings.connectionPaused {
+            server.stop()
+            Log.i("已手动断开，停止监听")
+        } else {
+            server.start()
+            Log.i("恢复监听，等待 Windows 重新连接")
+        }
+        settings.save()
+        ui.settingsChangedExternally()
+        ui.update()
+    }
+
     // MARK: PeerConnDelegate
 
     func connReady(_ c: PeerConn) {
+        guard server.owns(c), c.isReady else { return }
         // 仅 --debug：本机回环的测试连接在用时，外来连接先拒绝（防止和自动重连互相顶掉）
         if debugFlag, !c.isLoopback {
             let cur = c.channel == "file" ? fileConn : mainConn
@@ -631,6 +646,7 @@ final class Core: NSObject, PeerConnDelegate {
     }
 
     func connClosed(_ c: PeerConn, reason: String) {
+        guard server.remove(c) else { return }
         ui.dismissPairing(tag: c.tag)
         if c === mainConn {
             connGen &+= 1
@@ -651,6 +667,7 @@ final class Core: NSObject, PeerConnDelegate {
     var debugEnabled: Bool { debugFlag }
 
     func connNeedsPairing(_ c: PeerConn, code: String) {
+        guard server.owns(c) else { return }
         if debugFlag, c.isLoopback, let a = testAutoPair {
             Log.i("[\(c.tag)] 测试自动应答配对：\(a == "accept" ? "接受" : "拒绝")（不弹窗，配对码 \(code)）")
             c.pairDecision(a == "accept")

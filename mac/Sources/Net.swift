@@ -72,8 +72,6 @@ final class PeerConn {
     private var peerStatus: UInt8 = 0
     private var pairingStarted = false
     private var closedNotified = false
-    /// 关闭之前自己持有自己（NWListener 不替我们持有）
-    private var selfRef: PeerConn?
 
     private let lock = NSLock()
     private var _lastRecv = monoMs()
@@ -102,7 +100,6 @@ final class PeerConn {
     }
 
     func start() {
-        selfRef = self
         nw.stateUpdateHandler = { [weak self] st in
             guard let self = self else { return }
             switch st {
@@ -360,7 +357,6 @@ final class PeerConn {
                 self.closedNotified = true
                 DispatchQueue.main.async {
                     self.delegate?.connClosed(self, reason: reason)
-                    self.selfRef = nil
                 }
             }
         }
@@ -371,10 +367,35 @@ final class PeerConn {
 /// TCP 24810 监听。
 final class Server {
     private var listener: NWListener?
+    // 主线程管理所有已接收的连接，包括还在握手、等配对的连接。
+    private var connections: [ObjectIdentifier: PeerConn] = [:]
+    private var enabled = false
     weak var delegate: PeerConnDelegate?
     private(set) var listening = false
 
     func start() {
+        enabled = true
+        listen()
+    }
+
+    func stop() {
+        enabled = false
+        listener?.cancel()
+        listener = nil
+        listening = false
+        // 立即通知主线程释放键鼠。连接队列稍后返回的关闭回调会被忽略。
+        for c in connections.values {
+            c.close("手动断开")
+            delegate?.connClosed(c, reason: "手动断开")
+        }
+        connections.removeAll()
+    }
+
+    func owns(_ c: PeerConn) -> Bool { connections[ObjectIdentifier(c)] != nil }
+    func remove(_ c: PeerConn) -> Bool { connections.removeValue(forKey: ObjectIdentifier(c)) != nil }
+
+    private func listen() {
+        guard enabled, listener == nil else { return }
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.enableKeepalive = true
@@ -383,22 +404,26 @@ final class Server {
         params.allowLocalEndpointReuse = true
         do {
             let l = try NWListener(using: params, on: 24810)
-            l.newConnectionHandler = { [weak self] conn in
+            l.newConnectionHandler = { [weak self, weak l] conn in
+                guard let self = self, let l = l, self.listener === l else { conn.cancel(); return }
                 let pc = PeerConn(conn)
                 pc.markQueue()
-                pc.delegate = self?.delegate
+                pc.delegate = self.delegate
+                self.connections[ObjectIdentifier(pc)] = pc
                 pc.start()
             }
-            l.stateUpdateHandler = { [weak self] st in
+            l.stateUpdateHandler = { [weak self, weak l] st in
+                guard let self = self, let l = l, self.listener === l else { return }
                 switch st {
                 case .ready:
-                    self?.listening = true
+                    self.listening = true
                     Log.i("开始监听 TCP 24810")
                 case .failed(let e):
-                    self?.listening = false
+                    self.listening = false
                     Log.e("监听失败：\(e)，3 秒后重试")
-                    self?.listener?.cancel()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.start() }
+                    l.cancel()
+                    self.listener = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.listen() }
                 default: break
                 }
             }
@@ -406,7 +431,7 @@ final class Server {
             l.start(queue: .main)
         } catch {
             Log.e("建监听失败：\(error)，3 秒后重试")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.start() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.listen() }
         }
     }
 }

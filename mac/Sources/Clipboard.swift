@@ -532,6 +532,7 @@ final class ClipManager {
     }
 
     private func fileMessage(_ c: PeerConn, _ type: UInt8, _ body: Data) {
+        guard c.isReady else { return }
         var r = Reader(body)
         do {
             switch type {

@@ -74,23 +74,28 @@ namespace DuoInput
         /// 发起连接并完成握手 + AUTH 互验。失败抛异常。
         public static Connection Open(string host, int port, string channel, Identity me, int timeoutMs, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
             TcpClient c = new TcpClient();
-            c.NoDelay = true;
-            IAsyncResult ar = c.BeginConnect(host, port, null, null);
-            if (!ar.AsyncWaitHandle.WaitOne(timeoutMs) || ct.IsCancellationRequested) { try { c.Close(); } catch { } throw new IOException("连不上 " + host); }
-            try { c.EndConnect(ar); } catch { try { c.Close(); } catch { } throw; }
-            c.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-            Connection k = new Connection(c, channel);
-            k.RemoteAddr = host;
             try
             {
-                c.ReceiveTimeout = timeoutMs * 2; c.SendTimeout = timeoutMs * 2;
-                k.HandshakeAsInitiator(me);
-                c.ReceiveTimeout = 0; c.SendTimeout = 10000;
-                k.LastRecvTick = Environment.TickCount;
-                return k;
+                // 手动断开也要能打断正在连接或等待握手响应的套接字。
+                using (ct.Register(c.Close))
+                {
+                    c.NoDelay = true;
+                    IAsyncResult ar = c.BeginConnect(host, port, null, null);
+                    if (!ar.AsyncWaitHandle.WaitOne(timeoutMs)) throw new IOException("连不上 " + host);
+                    c.EndConnect(ar);
+                    c.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+                    Connection k = new Connection(c, channel);
+                    k.RemoteAddr = host;
+                    c.ReceiveTimeout = timeoutMs * 2; c.SendTimeout = timeoutMs * 2;
+                    k.HandshakeAsInitiator(me);
+                    c.ReceiveTimeout = 0; c.SendTimeout = 10000;
+                    k.LastRecvTick = Environment.TickCount;
+                    return k;
+                }
             }
-            catch { k.Close("握手失败"); throw; }
+            catch { c.Close(); throw; }
         }
 
         void HandshakeAsInitiator(Identity me)

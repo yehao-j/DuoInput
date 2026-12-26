@@ -79,6 +79,7 @@ namespace DuoInput
         public long fileLimitMB = 4096;
         public List<string> peerAddrs = new List<string>(); // 第一次运行为空：打开设置让用户填 Mac 菜单栏里显示的地址
         public bool debugPort = false;
+        public bool connectionPaused = false;
         public int port = 24810;
 
         static readonly object Gate = new object();

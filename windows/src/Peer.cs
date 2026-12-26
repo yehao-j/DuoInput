@@ -63,11 +63,13 @@ namespace DuoInput
         public static Action StatusChanged;          // 托盘刷新
         public static Func<Connection, bool> AskPair; // 弹配对码让用户确认；连接断了弹窗自己关（返回 false）
 
-        static bool sentReady, gotReady, pairMine, pairPeer, myTrust, pairingStarted; static int peerStatus;
+        static bool sentReady, gotReady, pairMine, pairPeer, myTrust, pairingStarted;
         static readonly object gate = new object();
         static Thread connector;
         static volatile bool running = true;
-        static int backoff = 500;
+        static readonly AutoResetEvent wake = new AutoResetEvent(false);
+        // 每次恢复都用新令牌，旧的连接尝试即使晚到也不能接管新会话。
+        static CancellationTokenSource session;
         static int lastLanProbe = Environment.TickCount;
 
         public static volatile int LastInputTick;   // 最近一次跨屏键鼠输入（发出或收到）的时刻，文件传输据此让路
@@ -75,11 +77,46 @@ namespace DuoInput
 
         public static void Start()
         {
+            if (!Settings.Current.connectionPaused) session = new CancellationTokenSource();
             connector = new Thread(ConnectLoop); connector.IsBackground = true; connector.Name = "connector"; connector.Start();
             Thread hb = new Thread(HeartbeatLoop); hb.IsBackground = true; hb.Name = "heartbeat"; hb.Start();
         }
 
-        public static void Stop() { running = false; Connection c = Main; if (c != null) c.Close("退出"); c = FileConn; if (c != null) c.Close("退出"); }
+        public static void Stop() { running = false; Disconnect("退出"); }
+
+        public static void ToggleConnection()
+        {
+            Settings s = Settings.Current;
+            s.connectionPaused = !s.connectionPaused;
+            if (s.connectionPaused)
+            {
+                Disconnect("手动断开");
+                Log.I("已手动断开，暂停自动连接");
+            }
+            else
+            {
+                lock (gate) session = new CancellationTokenSource();
+                wake.Set();
+                Log.I("重新连接 Mac");
+            }
+            s.Save();
+            Changed();
+        }
+
+        static void Disconnect(string why)
+        {
+            CancellationTokenSource old;
+            Connection main, file;
+            lock (gate)
+            {
+                old = session; session = null;
+                main = Main; file = FileConn;
+            }
+            if (old != null) old.Cancel();
+            if (main != null) main.Close(why);
+            if (file != null) file.Close(why);
+            wake.Set();
+        }
 
         static void Changed() { Action a = StatusChanged; if (a != null) try { a(); } catch { } }
 
@@ -93,14 +130,20 @@ namespace DuoInput
         // ---------------- 连接 ----------------
         static void ConnectLoop()
         {
+            int backoff = 500;
             while (running)
             {
+                CancellationTokenSource current;
+                lock (gate) current = session;
+                if (current == null) { backoff = 500; wake.WaitOne(); continue; }
+                CancellationToken token = current.Token;
                 Connection m = Main;
-                if (m == null || m.Closed)
+                if (m == null)
                 {
-                    Connection c = Race();
-                    if (c != null) { backoff = 500; Adopt(c); }
-                    else { Thread.Sleep(backoff); backoff = Math.Min(5000, backoff * 2); }
+                    Connection c = Race(token);
+                    if (c != null) { backoff = 500; Adopt(c, token); }
+                    else if (!token.IsCancellationRequested)
+                        backoff = wake.WaitOne(backoff) ? 500 : Math.Min(5000, backoff * 2);
                 }
                 else
                 {
@@ -110,37 +153,46 @@ namespace DuoInput
                         lastLanProbe = Environment.TickCount;
                         foreach (string a in Settings.Current.peerAddrs)
                         {
+                            if (token.IsCancellationRequested) break;
                             if (!IsLan(a)) continue;
                             try
                             {
-                                Connection c = Connection.Open(a, Settings.Current.port, "main", Me, 800, CancellationToken.None);
-                                if (Trust.Has(c.PeerIdB64)) { Log.I("局域网恢复，切回 " + a); m.Close("切到局域网"); Adopt(c); break; }
+                                Connection c = Connection.Open(a, Settings.Current.port, "main", Me, 800, token);
+                                if (Trust.Has(c.PeerIdB64)) { Log.I("局域网恢复，切回 " + a); m.Close("切到局域网"); Adopt(c, token); break; }
                                 c.Close("不是信任的设备");
                             }
                             catch { }
                         }
                     }
-                    if (Ready && (FileConn == null || FileConn.Closed)) OpenFileChannel(m.RemoteAddr);
-                    Thread.Sleep(500);
+                    if (Ready && Main == m && FileConn == null) OpenFileChannel(m, token);
+                    wake.WaitOne(500);
                 }
             }
         }
 
         /// 局域网地址先连，300ms 后其他地址并行，谁先握手成功用谁
-        static Connection Race()
+        static Connection Race(CancellationToken token)
         {
             List<string> addrs = new List<string>(Settings.Current.peerAddrs);
             if (addrs.Count == 0) return null;
             List<string> lan = addrs.FindAll(IsLan), other = addrs.FindAll(delegate (string a) { return !IsLan(a); });
+            using (CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                try { return RaceAddresses(lan, other, cts.Token); }
+                finally { cts.Cancel(); }
+            }
+        }
+
+        static Connection RaceAddresses(List<string> lan, List<string> other, CancellationToken token)
+        {
             object g = new object(); Connection won = null; int pending = 0; bool abandoned = false;
-            CancellationTokenSource cts = new CancellationTokenSource();
             Action<string> attempt = delegate (string addr)
             {
                 lock (g) pending++;
                 ThreadPool.QueueUserWorkItem(delegate
                 {
                     Connection c = null;
-                    try { c = Connection.Open(addr, Settings.Current.port, "main", Me, 2500, cts.Token); } catch (Exception e) { Log.I("连 " + addr + " 失败：" + e.Message); }
+                    try { c = Connection.Open(addr, Settings.Current.port, "main", Me, 2500, token); } catch (Exception e) { if (!token.IsCancellationRequested) Log.I("连 " + addr + " 失败：" + e.Message); }
                     lock (g)
                     {
                         if (c != null) { if (won == null && !abandoned) won = c; else c.Close("别的地址先连上了/这一轮已放弃"); }
@@ -152,23 +204,33 @@ namespace DuoInput
             Action<int> wait = delegate (int ms)
             {
                 int deadline = Environment.TickCount + ms;
-                lock (g) while (won == null && pending > 0) { int left = deadline - Environment.TickCount; if (left <= 0) break; Monitor.Wait(g, left); }
+                lock (g) while (won == null && pending > 0 && !token.IsCancellationRequested) { int left = deadline - Environment.TickCount; if (left <= 0) break; Monitor.Wait(g, left); }
             };
             foreach (string a in lan) attempt(a);
             if (lan.Count > 0) wait(300);
-            lock (g) { if (won != null) { cts.Cancel(); return won; } }
+            lock (g) { if (won != null) return won; }
             foreach (string a in other) attempt(a);
             wait(6000);
-            cts.Cancel();
             lock (g) { abandoned = true; return won; }
         }
 
-        static void Adopt(Connection c)
+        static void Adopt(Connection c, CancellationToken token)
         {
-            lock (gate) { sentReady = gotReady = pairMine = pairPeer = pairingStarted = false; peerStatus = 0; Ready = false; myTrust = Trust.Has(c.PeerIdB64); }
-            Main = c; PeerName = c.PeerName; PeerOs = c.PeerOs;
-            Out.Attach(c);
-            c.OnMessage = OnMain; c.OnClosed = delegate (string why) { OnMainClosed(c, why); };
+            lock (gate)
+            {
+                if (session == null || token != session.Token || Main != null) { c.Close("连接已作废"); return; }
+                sentReady = gotReady = pairMine = pairPeer = pairingStarted = false;
+                Ready = false; myTrust = Trust.Has(c.PeerIdB64);
+                Main = c; PeerName = c.PeerName; PeerOs = c.PeerOs;
+                Out.Attach(c);
+                c.OnMessage = delegate (byte t, byte[] b)
+                {
+                    // 消息处理和断线复位串行，旧连接的 READY / ENTER 不能恢复控制。
+                    if (t == Msg.PING) { c.Send(Msg.PONG, b); return; }
+                    lock (gate) { if (session != null && Main == c && !c.Closed) OnMain(t, b); }
+                };
+                c.OnClosed = delegate (string why) { OnMainClosed(c, why); };
+            }
             c.StartReceive();
             Log.I("已连上 " + c.PeerName + "（" + c.RemoteAddr + "）" + (myTrust ? "，已信任" : "，没配对过"));
             c.Send(Msg.PAIR, new byte[] { (byte)(myTrust ? 2 : 3) });   // 协议 4.2：先报自己的信任状态
@@ -178,14 +240,13 @@ namespace DuoInput
         /// 收到对方信任状态后决定：两边都信任 → READY；否则两边都弹配对码
         static void OnPeerStatus(Connection c, int status)
         {
-            bool both;
-            lock (gate) { peerStatus = status; both = myTrust && status == 2; }
-            if (both) SendReady(); else StartPairing(c);
+            if (myTrust && status == 2) SendReady(); else StartPairing(c);
         }
 
         static void StartPairing(Connection c)
         {
-            lock (gate) { if (pairingStarted) return; pairingStarted = true; }
+            if (pairingStarted) return;
+            pairingStarted = true;
             Log.I("需要配对，配对码 " + c.PairCode);
             Changed();
             ThreadPool.QueueUserWorkItem(delegate
@@ -194,8 +255,12 @@ namespace DuoInput
                 if (c.Closed) return;
                 c.Send(Msg.PAIR, new byte[] { (byte)(ok ? 1 : 0) });
                 if (!ok) { c.Close("用户说配对码不一致"); return; }
-                lock (gate) pairMine = true;
-                FinishPairIfBoth(c);
+                lock (gate)
+                {
+                    if (session == null || Main != c || c.Closed) return;
+                    pairMine = true;
+                    FinishPairIfBoth(c);
+                }
             });
             Timer t = null;
             t = new Timer(delegate { if (!Ready && !c.Closed && Main == c) c.Close("配对超时"); t.Dispose(); }, null, 120000, Timeout.Infinite);
@@ -203,7 +268,7 @@ namespace DuoInput
 
         static void FinishPairIfBoth(Connection c)
         {
-            lock (gate) { if (!(pairMine && pairPeer)) return; }
+            if (!(pairMine && pairPeer)) return;
             Trust.Add(c.PeerIdB64, c.PeerName, c.PeerOs);
             Log.I("配对完成：" + c.PeerName);
             SendReady();
@@ -213,7 +278,7 @@ namespace DuoInput
         {
             Connection c = Main; if (c == null) return;
             c.Send(Msg.READY, null);
-            lock (gate) { sentReady = true; if (gotReady) BecomeReady(); }
+            sentReady = true; if (gotReady) BecomeReady();
         }
 
         static void BecomeReady()
@@ -226,43 +291,60 @@ namespace DuoInput
 
         static void OnMainClosed(Connection c, string why)
         {
-            if (Main != c) return;
-            Ready = false; RttMs = -1;
-            Controller.OnDisconnected();
-            Receiver.OnDisconnected();
-            Connection f = FileConn; if (f != null) f.Close("主通道断了");
+            lock (gate)
+            {
+                if (Main != c) return;
+                Main = null; Ready = false; RttMs = -1;
+                Out.Attach(null);
+                Controller.OnDisconnected();
+                Receiver.OnDisconnected();
+                if (FileConn != null) FileConn.Close("主通道断了");
+            }
             Changed();
         }
 
         // ---------------- file 通道 ----------------
-        static void OpenFileChannel(string addr)
+        static void OpenFileChannel(Connection main, CancellationToken token)
         {
             try
             {
-                Connection f = Connection.Open(addr, Settings.Current.port, "file", Me, 2500, CancellationToken.None);
+                Connection f = Connection.Open(main.RemoteAddr, Settings.Current.port, "file", Me, 2500, token);
                 if (!Trust.Has(f.PeerIdB64)) { f.Close("不信任"); return; }
                 f.SetSendBuffer(32 * 1024);
                 f.OnMessage = delegate (byte t, byte[] b)
                 {
+                    if (FileConn != f || f.Closed || token.IsCancellationRequested) return;
                     if (t == Msg.PAIR) { if (b.Length == 0 || b[0] != 2) f.Close("文件通道对方不信任本机"); return; }
                     if (t == Msg.READY || t == Msg.PING || t == Msg.PONG) return;
                     Files.OnMessage(f, t, b);
                 };
-                f.OnClosed = delegate (string why) { Files.OnChannelClosed(f); };
-                FileConn = f;
+                f.OnClosed = delegate (string why)
+                {
+                    lock (gate) { if (FileConn == f) { FileConn = null; Files.OnChannelClosed(f); } }
+                };
+                lock (gate)
+                {
+                    if (session == null || token != session.Token || Main != main || !Ready)
+                    { f.Close("主通道已断开"); return; }
+                    FileConn = f;
+                }
                 f.StartReceive();
                 f.Send(Msg.PAIR, new byte[] { 2 });
                 f.Send(Msg.READY, null);
-                Files.OnChannelOpen(f);
-                Log.I("文件通道已开");
+                lock (gate)
+                {
+                    if (FileConn != f || f.Closed) return;
+                    Files.OnChannelOpen(f);
+                    Log.I("文件通道已开");
+                }
             }
-            catch (Exception e) { Log.W("开文件通道失败：" + e.Message); Thread.Sleep(2000); }
+            catch (Exception e) { if (!token.IsCancellationRequested) { Log.W("开文件通道失败：" + e.Message); wake.WaitOne(2000); } }
         }
 
         // ---------------- 心跳 ----------------
         static void HeartbeatLoop()
         {
-            while (true)
+            while (running)
             {
                 Thread.Sleep(500);
                 Connection c = Main;
@@ -284,7 +366,6 @@ namespace DuoInput
             {
                 switch (t)
                 {
-                    case Msg.PING: Main.Send(Msg.PONG, b); return;
                     case Msg.PONG:
                         {
                             ulong sent = new R(b).U64(); ulong now = (ulong)DateTime.UtcNow.Ticks / 10000;
@@ -295,12 +376,12 @@ namespace DuoInput
                         {
                             int v = b.Length > 0 ? b[0] : 0;
                             if (v == 2 || v == 3) OnPeerStatus(Main, v);
-                            else if (v == 1) { lock (gate) pairPeer = true; FinishPairIfBoth(Main); }
+                            else if (v == 1) { pairPeer = true; FinishPairIfBoth(Main); }
                             else Main.Close("对方说配对码不一致");
                             return;
                         }
                     case Msg.READY:
-                        lock (gate) { gotReady = true; if (sentReady && !Ready) BecomeReady(); }
+                        gotReady = true; if (sentReady && !Ready) BecomeReady();
                         return;
                 }
                 if (!Ready) return;

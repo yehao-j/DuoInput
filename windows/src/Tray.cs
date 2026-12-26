@@ -11,7 +11,7 @@ namespace DuoInput
     {
         static NotifyIcon icon;
         static Control ui;
-        static ToolStripMenuItem statusItem, autoItem;
+        static ToolStripMenuItem statusItem, autoItem, connectionItem;
         static string lastState = "";
         static Icon curIcon;
 
@@ -21,6 +21,9 @@ namespace DuoInput
             ContextMenuStrip menu = new ContextMenuStrip();
             statusItem = new ToolStripMenuItem("正在找 Mac…"); statusItem.Enabled = false; menu.Items.Add(statusItem);
             menu.Items.Add(new ToolStripSeparator());
+            connectionItem = new ToolStripMenuItem();
+            connectionItem.Click += delegate { Peer.ToggleConnection(); };
+            menu.Items.Add(connectionItem);
             menu.Items.Add("设置…", null, delegate { SettingsForm.ShowOnce(); });
             menu.Items.Add("锁定两台电脑", null, delegate { if (Peer.Ready) Peer.Out.Add(Msg.LOCK, null); Native.LockWorkStation(); });
             menu.Items.Add(new ToolStripSeparator());
@@ -73,6 +76,7 @@ namespace DuoInput
 
         static string StateText(out Color color)
         {
+            if (Settings.Current.connectionPaused) { color = Color.Gray; return "已手动断开（自动连接已暂停）"; }
             Connection c = Peer.Main;
             if (c == null || c.Closed) { color = Color.Gray; return "未连接（正在找 Mac）"; }
             if (!Peer.Ready) { color = Color.Orange; return "等待配对：" + c.PeerName; }
@@ -90,7 +94,9 @@ namespace DuoInput
         {
             if (icon == null) return;
             Color col; string s = StateText(out col);
-            string prog = Files.Progress; if (prog.Length > 0) s += " · 传输 " + prog;
+            bool paused = Settings.Current.connectionPaused;
+            connectionItem.Text = paused ? "重新连接" : "断开连接";
+            string prog = Files.Progress; if (!paused && prog.Length > 0) s += " · 传输 " + prog;
             statusItem.Text = s;
             string tip = "DuoInput · " + s; icon.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
             string key = col.ToArgb().ToString();

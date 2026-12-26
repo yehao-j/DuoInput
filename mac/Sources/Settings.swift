@@ -19,6 +19,7 @@ struct Settings: Codable {
     var syncFiles = true
     var maxFileBytes: UInt64 = 4 * 1024 * 1024 * 1024
     var debugPort = false
+    var connectionPaused = false
 
     init() {}
 
@@ -39,6 +40,7 @@ struct Settings: Codable {
         syncFiles = (try? c.decodeIfPresent(Bool.self, forKey: .syncFiles)) ?? d.syncFiles
         maxFileBytes = (try? c.decodeIfPresent(UInt64.self, forKey: .maxFileBytes)) ?? d.maxFileBytes
         debugPort = (try? c.decodeIfPresent(Bool.self, forKey: .debugPort)) ?? d.debugPort
+        connectionPaused = (try? c.decodeIfPresent(Bool.self, forKey: .connectionPaused)) ?? d.connectionPaused
     }
 
     private static var url: URL { Paths.support.appendingPathComponent("settings.json") }

@@ -90,6 +90,7 @@ final class StatusUI: NSObject, NSMenuDelegate {
     private let addrLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let warnLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var loginItem: NSMenuItem!
+    private var connectionItem: NSMenuItem!
     private var settingsWindow: NSWindow?
     private var model: SettingsModel?
     private var notifyAuthorized = false
@@ -100,6 +101,8 @@ final class StatusUI: NSObject, NSMenuDelegate {
         menu.delegate = self
         for l in [stateLine, latencyLine, clipLine, warnLine, addrLine] { l.isEnabled = false; menu.addItem(l) }
         menu.addItem(.separator())
+        connectionItem = menu.addItem(withTitle: "断开连接", action: #selector(toggleConnection), keyEquivalent: "")
+        connectionItem.target = self
         menu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "锁定两台", action: #selector(lockBoth), keyEquivalent: "").target = self
         loginItem = menu.addItem(withTitle: "开机自启", action: #selector(toggleLogin), keyEquivalent: "")
@@ -124,9 +127,9 @@ final class StatusUI: NSObject, NSMenuDelegate {
     func update() {
         let signal: StatusIconView.Signal
         let status: String
-        if core.mainConn?.isReady != true {
+        if core.settings.connectionPaused || core.mainConn?.isReady != true {
             signal = .offline
-            status = "未连接"
+            status = core.settings.connectionPaused ? "已手动断开" : "未连接"
         } else {
             let latency = StatusIconView.Latency(milliseconds: core.rttMs)
             signal = .connected(core.mode, latency)
@@ -146,7 +149,11 @@ final class StatusUI: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        if let c = core.mainConn, c.isReady {
+        let paused = core.settings.connectionPaused
+        connectionItem.title = paused ? "重新连接" : "断开连接"
+        if paused {
+            stateLine.title = "已手动断开（自动连接已暂停）"
+        } else if let c = core.mainConn, c.isReady {
             stateLine.title = "已连接：\(c.peerName)（\(c.remoteDescription)）"
         } else {
             stateLine.title = core.server.listening ? "未连接（在 24810 端口等 Windows 连过来）" : "未连接（端口没监听上）"
@@ -156,11 +163,11 @@ final class StatusUI: NSObject, NSMenuDelegate {
         case .controlled: latencyLine.title = "Windows 正在控制这台 Mac"
         case .local: latencyLine.title = "Windows 在 Mac 的\(sideName(core.settings.peerSide))边"
         }
-        if core.mainConn?.isReady == true, core.rttMs >= 0 {
+        if !paused, core.mainConn?.isReady == true, core.rttMs >= 0 {
             latencyLine.title += "，延迟 \(core.rttMs) ms"
         }
         let cs = core.clip.statusText
-        clipLine.title = cs.isEmpty ? "剪贴板同步：正常" : cs
+        clipLine.title = paused ? "剪贴板同步已暂停" : (cs.isEmpty ? "剪贴板同步：正常" : cs)
         var warns: [String] = []
         if !core.tapOK || !AXIsProcessTrusted() { warns.append("缺辅助功能权限") }
         if !CGPreflightListenEventAccess() { warns.append("缺输入监控权限") }
@@ -194,6 +201,8 @@ final class StatusUI: NSObject, NSMenuDelegate {
     }
 
     func settingsChangedExternally() { model?.reload() }
+
+    @objc private func toggleConnection() { core.toggleConnection() }
 
     @objc private func lockBoth() { core.lockBoth() }
 

@@ -85,6 +85,7 @@ final class DebugServer {
             return [
                 "ok": true,
                 "connected": c?.isReady == true,
+                "connectionPaused": core.settings.connectionPaused,
                 "peer": c?.peerName ?? "",
                 "remote": c?.remoteDescription ?? "",
                 "fileChannel": core.fileConn?.isReady == true,

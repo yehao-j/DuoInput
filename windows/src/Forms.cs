@@ -14,9 +14,16 @@ namespace DuoInput
     {
         public Side Side;
         bool dragging; Point dragOff; Rectangle mac;
-        Rectangle Laptop { get { int w = Width / 4, h = Height / 3; return new Rectangle((Width - w) / 2, (Height - h) / 2, w, h); } }
+        Rectangle Laptop
+        {
+            get
+            {
+                int w = ClientSize.Width / 4, h = (ClientSize.Height - 24) / 3;
+                return new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+            }
+        }
 
-        public LayoutPanel() { DoubleBuffered = true; BackColor = Color.FromArgb(245, 246, 248); BorderStyle = BorderStyle.FixedSingle; }
+        public LayoutPanel() { DoubleBuffered = true; ResizeRedraw = true; BackColor = Color.FromArgb(245, 246, 248); BorderStyle = BorderStyle.FixedSingle; }
 
         Rectangle Snap(Side s)
         {
@@ -36,7 +43,6 @@ namespace DuoInput
             if (!dragging) mac = Snap(Side);
             Draw(g, Laptop, Color.SeaGreen, "这台笔记本");
             Draw(g, mac, Color.DodgerBlue, "Mac");
-            using (Brush b = new SolidBrush(Color.Gray)) g.DrawString("按住蓝色方块拖到笔记本的上下左右", Font, b, 6, Height - 22);
         }
 
         void Draw(Graphics g, Rectangle r, Color c, string t)
@@ -72,46 +78,76 @@ namespace DuoInput
 
         SettingsForm()
         {
+            SuspendLayout();
             Settings s = Settings.Current;
-            Text = "DuoInput 设置"; StartPosition = FormStartPosition.CenterScreen; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
-            AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96); ClientSize = new Size(520, 640); Font = new Font("Microsoft YaHei UI", 9);
-            int y = 12;
-            Lbl("屏幕摆放", 12, y, true); y += 24;
-            layout = new LayoutPanel(); layout.Side = s.PeerSide; layout.SetBounds(12, y, 496, 170); Controls.Add(layout); y += 180;
+            Text = "DuoInput 设置"; StartPosition = FormStartPosition.CenterScreen;
+            AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Microsoft YaHei UI", 9);
+            ClientSize = new Size(800, 520);
 
-            swap = Chk("Windows 的 Ctrl 和 Mac 的 ⌘ 互换（推荐开）", s.swapCtrlCmd, 12, y); y += 26;
-            corners = Chk("屏幕四个角不穿越（防误碰）", s.blockCorners, 12, y); y += 26;
-            Lbl("穿越时要按住：", 12, y + 4, false);
-            crossMod = new ComboBox(); crossMod.DropDownStyle = ComboBoxStyle.DropDownList; crossMod.Items.AddRange(new object[] { "不用按", "Shift", "Ctrl", "Alt" });
+            layout = new LayoutPanel { Side = s.PeerSide, Dock = DockStyle.Fill, MinimumSize = new Size(0, 180) };
+            var screens = Section(Heading("屏幕摆放"), layout, Hint("拖动蓝色方块，调整 Mac 相对笔记本的位置"));
+            screens.RowStyles[1] = new RowStyle(SizeType.Percent, 100);
+
+            swap = Chk("Windows 的 Ctrl 和 Mac 的 ⌘ 互换（推荐）", s.swapCtrlCmd);
+            corners = Chk("屏幕四个角不穿越（防误碰）", s.blockCorners);
+            crossMod = new ComboBox { Font = Font, DropDownStyle = ComboBoxStyle.DropDownList, Width = 124 };
+            crossMod.Items.AddRange(new object[] { "不用按", "Shift", "Ctrl", "Alt" });
             crossMod.SelectedIndex = Array.IndexOf(new string[] { "none", "shift", "ctrl", "alt" }, s.crossModifier); if (crossMod.SelectedIndex < 0) crossMod.SelectedIndex = 0;
-            crossMod.SetBounds(130, y, 120, 24); Controls.Add(crossMod); y += 34;
 
-            speedL = Lbl("", 12, y + 4, false); speed = Bar(s.mouseSpeed, 200, y); y += 40;
-            scrollL = Lbl("", 12, y + 4, false); scroll = Bar(s.scrollSpeed, 200, y); y += 40;
-            EventHandler upd = delegate { speedL.Text = "Mac 控制本机时鼠标速度 ×" + (speed.Value / 10.0).ToString("0.0"); scrollL.Text = "Mac 控制本机时滚轮速度 ×" + (scroll.Value / 10.0).ToString("0.0"); };
+            cText = Chk("文字", s.clipText); cImg = Chk("图片", s.clipImage); cFiles = Chk("文件和文件夹", s.clipFiles);
+            limit = new NumericUpDown { Minimum = 1, Maximum = 1024 * 1024, Width = 108 };
+            limit.Value = Math.Max(1, Math.Min(limit.Maximum, s.fileLimitMB));
+            var options = Section(Heading("键盘与跨屏"), swap, corners, Row(Lbl("穿越时要按住"), crossMod),
+                Heading("剪贴板同步"), Row(cText, cImg, cFiles), Row(Lbl("文件大小上限（MB）"), limit));
+
+            speedL = Lbl(""); speed = Bar(s.mouseSpeed);
+            scrollL = Lbl(""); scroll = Bar(s.scrollSpeed);
+            EventHandler upd = delegate
+            {
+                speedL.Text = "鼠标速度 ×" + (speed.Value / 10.0).ToString("0.0");
+                scrollL.Text = "滚轮速度 ×" + (scroll.Value / 10.0).ToString("0.0");
+            };
             speed.ValueChanged += upd; scroll.ValueChanged += upd; upd(null, null);
-            invV = Chk("滚轮上下反向", s.invertScrollV, 12, y); invH = Chk("滚轮左右反向", s.invertScrollH, 200, y); y += 32;
+            invV = Chk("滚轮上下反向", s.invertScrollV); invH = Chk("滚轮左右反向", s.invertScrollH);
+            var mouse = Section(Heading("鼠标与滚轮（Mac 控制本机时）"), Row(speedL, speed), Row(scrollL, scroll), Row(invV, invH));
 
-            Lbl("剪贴板同步", 12, y, true); y += 24;
-            cText = Chk("文字", s.clipText, 12, y); cImg = Chk("图片", s.clipImage, 100, y); cFiles = Chk("文件和文件夹", s.clipFiles, 188, y); y += 28;
-            Lbl("文件大小上限（MB）：", 12, y + 4, false);
-            limit = new NumericUpDown(); limit.Minimum = 1; limit.Maximum = 1024 * 1024; limit.Value = Math.Max(1, Math.Min(limit.Maximum, s.fileLimitMB)); limit.SetBounds(160, y, 100, 24); Controls.Add(limit); y += 36;
+            addrs = new TextBox { Text = string.Join(", ", s.peerAddrs.ToArray()), Dock = DockStyle.Top };
+            debug = Chk("调试口（127.0.0.1:24811，只给测试用）", s.debugPort);
+            debug.Enabled = Program.DebugAllowed;
+            var network = Section(Heading("Mac 的地址"), Hint("用逗号分隔，局域网在前，Tailscale 在后"), addrs, debug);
 
-            Lbl("Mac 的地址（逗号分隔，局域网在前，Tailscale 在后）", 12, y, true); y += 24;
-            addrs = new TextBox(); addrs.Text = string.Join(", ", s.peerAddrs.ToArray()); addrs.SetBounds(12, y, 496, 24); Controls.Add(addrs); y += 34;
-            debug = Chk("调试口（127.0.0.1:24811，只给测试用）", s.debugPort, 12, y); debug.Enabled = Program.DebugAllowed; y += 34;
+            var grid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, MinimumSize = new Size(640, 0), ColumnCount = 2, Padding = new Padding(8, 6, 8, 10) };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            grid.Controls.AddRange(new Control[] { screens, options, mouse, network });
+            var body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = SystemColors.Window };
+            body.Controls.Add(grid);
 
-            mouseButton.SetBounds(12, y, 136, 32);
-            mouseButton.Text = "虚拟鼠标"; mouseButton.Enabled = false;
+            mouseButton.Size = new Size(136, 34); mouseButton.Text = "虚拟鼠标"; mouseButton.Enabled = false;
             mouseButton.Click += delegate { UpdateMouse(true); };
-            mouseStatus.SetBounds(156, y, 152, 32); mouseStatus.TextAlign = ContentAlignment.MiddleLeft;
-            Controls.Add(mouseButton); Controls.Add(mouseStatus);
+            mouseStatus.AutoSize = true; mouseStatus.Dock = DockStyle.Fill; mouseStatus.TextAlign = ContentAlignment.MiddleLeft;
             Shown += delegate { UpdateMouse(false); };
+            Button ok = new Button { Text = "保存", Size = new Size(94, 34) }; ok.Click += delegate { Save(); Close(); };
+            Button cancel = new Button { Text = "取消", Size = ok.Size }; cancel.Click += delegate { Close(); };
+            var footer = Row(mouseButton, mouseStatus, ok, cancel);
+            footer.Dock = DockStyle.Bottom; footer.Padding = new Padding(22, 14, 22, 14);
+            Controls.Add(body); Controls.Add(footer); AcceptButton = ok; CancelButton = cancel;
+            ResumeLayout(true);
 
-            Button ok = new Button(); ok.Text = "保存"; ok.SetBounds(316, y, 90, 32); ok.Click += delegate { Save(); Close(); };
-            Button cancel = new Button(); cancel.Text = "取消"; cancel.SetBounds(418, y, 90, 32); cancel.Click += delegate { Close(); };
-            Controls.Add(ok); Controls.Add(cancel); AcceptButton = ok; CancelButton = cancel;
-            ClientSize = new Size(520, y + 46);
+            // 按缩放后的实际内容定初始高度。小屏只滚动设置区，保留底部操作。
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Size frame = Size - ClientSize;
+            int minWidth = grid.MinimumSize.Width + SystemInformation.VerticalScrollBarWidth + frame.Width;
+            if (area.Width < minWidth)
+            {
+                grid.MinimumSize = Size.Empty;
+                grid.ColumnStyles.RemoveAt(1);
+                grid.ColumnCount = 1;
+                minWidth = area.Width;
+            }
+            MinimumSize = new Size(minWidth, Math.Min(area.Height, ClientSize.Height * 2 / 3 + frame.Height));
+            Size = new Size(Math.Min(area.Width, Width), Math.Min(area.Height, grid.Height + footer.Height + frame.Height));
         }
 
         async void UpdateMouse(bool clicked)
@@ -153,19 +189,44 @@ namespace DuoInput
             }
         }
 
-        Label Lbl(string t, int x, int y, bool bold)
+        static Label Lbl(string t) { return new Label { Text = t, AutoSize = true, Anchor = AnchorStyles.Left }; }
+        Label Heading(string t) { Label l = Lbl(t); l.Font = new Font(Font, FontStyle.Bold); return l; }
+        static Label Hint(string t) { Label l = Lbl(t); l.ForeColor = SystemColors.GrayText; return l; }
+        static CheckBox Chk(string t, bool v) { return new CheckBox { Text = t, Checked = v, AutoSize = true, Anchor = AnchorStyles.Left }; }
+
+        static TrackBar Bar(double v)
         {
-            Label l = new Label(); l.Text = t; l.AutoSize = true; l.Location = new Point(x, y);
-            if (bold) l.Font = new Font(Font, FontStyle.Bold);
-            Controls.Add(l); return l;
+            return new TrackBar { Minimum = 3, Maximum = 30, TickFrequency = 3, Value = Math.Max(3, Math.Min(30, (int)Math.Round(v * 10))),
+                AutoSize = false, Height = 36, Dock = DockStyle.Fill };
         }
 
-        CheckBox Chk(string t, bool v, int x, int y) { CheckBox c = new CheckBox(); c.Text = t; c.Checked = v; c.AutoSize = true; c.Location = new Point(x, y); Controls.Add(c); return c; }
-
-        TrackBar Bar(double v, int x, int y)
+        static TableLayoutPanel Section(params Control[] items)
         {
-            TrackBar b = new TrackBar(); b.Minimum = 3; b.Maximum = 30; b.TickFrequency = 3; b.Value = Math.Max(3, Math.Min(30, (int)Math.Round(v * 10)));
-            b.SetBounds(x + 90, y, 210, 36); Controls.Add(b); return b;
+            var panel = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 1, Margin = new Padding(14, 12, 14, 6) };
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            for (int i = 0; i < items.Length; i++)
+            {
+                Control item = items[i];
+                item.Margin = new Padding(0, i == 0 ? 0 : item.Font.Bold ? 20 : 10, 0, 0);
+                panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+                panel.Controls.Add(item, 0, i);
+            }
+            return panel;
+        }
+
+        // 文字和按钮按内容占位，滑块和状态文字填满剩余宽度。
+        static TableLayoutPanel Row(params Control[] items)
+        {
+            var row = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top, ColumnCount = items.Length, RowCount = 1 };
+            for (int i = 0; i < items.Length; i++)
+            {
+                Control item = items[i];
+                item.Margin = new Padding(0, 0, i == items.Length - 1 ? 0 : 14, 0);
+                if (item.Dock == DockStyle.Fill) row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                else { item.Anchor = AnchorStyles.Left; row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); }
+                row.Controls.Add(item, i, 0);
+            }
+            return row;
         }
 
         void Save()

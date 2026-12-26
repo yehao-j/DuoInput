@@ -60,11 +60,12 @@ namespace DuoInput
                 {
                     case "status":
                         {
-                            Connection m = Peer.Main;
+                            Connection m = Peer.Main, f = Peer.FileConn;
+                            r["connectionPaused"] = Settings.Current.connectionPaused;
                             r["connected"] = m != null && !m.Closed; r["ready"] = Peer.Ready; r["peer"] = Peer.PeerName; r["addr"] = m != null ? m.RemoteAddr : "";
                             r["rtt"] = Peer.RttMs; r["mode"] = Peer.Mode.ToString(); r["peerSide"] = Settings.Current.peerSide;
                             r["injected"] = Inject.Count; r["viaHelper"] = Inject.ViaHelper; r["controller"] = Controller.Status(); r["receiver"] = Receiver.Status();
-                            r["fileChannel"] = Peer.FileConn != null && !Peer.FileConn.Closed; r["clip"] = Clip.LastEvent; r["progress"] = Files.Progress; r["yieldMs"] = Files.YieldMsNow;
+                            r["fileChannel"] = f != null && !f.Closed; r["clip"] = Clip.LastEvent; r["progress"] = Files.Progress; r["yieldMs"] = Files.YieldMsNow;
                             r["elevated"] = SystemHelper.IsElevated();
                             break;
                         }
