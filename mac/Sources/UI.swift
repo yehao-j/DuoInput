@@ -61,7 +61,8 @@ private final class StatusIconView: NSView {
             }
         }
         if mode == .local {
-            NSBezierPath(ovalIn: NSRect(x: x - 5, y: y - 5, width: 10, height: 10)).fill()
+            let radius: CGFloat = 4.275
+            NSBezierPath(ovalIn: NSRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius)).fill()
             return
         }
         let path = NSBezierPath()
