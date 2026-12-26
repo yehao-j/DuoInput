@@ -4,3 +4,7 @@
 *.entitlements text eol=lf
 *.cmd text eol=crlf
 *.cs text eol=crlf
+
+# Inf2Cat catalogs cover the exact file bytes, including INF line endings.
+windows/virtual-mouse/DuoMouse.inf -text
+windows/virtual-mouse/prebuilt/* binary

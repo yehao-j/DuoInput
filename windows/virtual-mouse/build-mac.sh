@@ -19,7 +19,7 @@ clang --target=x86_64-pc-windows-msvc -fms-compatibility-version=19.40 -fms-exte
     -isystem "$wdk/Include/$v/shared" -isystem "$wdk/Include/$v/um" \
     -isystem "$wdk/Include/$v/km/crt" -isystem "$wdk/Include/$v/km" \
     -isystem "$sdk/Include/$v/ucrt" -O2 -c "$here/DuoMouse.c" -o "$out/DuoMouse.obj"
-"${ZIG:-zig}" lld-link -dll -noentry -nodefaultlib -machine:x64 -subsystem:windows,10.0 \
+"${ZIG:-zig}" lld-link -dll -timestamp:0 -noentry -nodefaultlib -machine:x64 -subsystem:windows,10.0 \
     -dynamicbase -nxcompat -highentropyva -release -opt:ref -include:FxDriverEntryUm \
     "-out:$out/DuoMouse.dll" "$out/DuoMouse.obj" "$wdk/Lib/wdf/umdf/x64/2.15/WdfDriverStubUm.lib" \
     "-libpath:$libs" ntdll.lib kernel32.lib mincore.lib

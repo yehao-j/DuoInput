@@ -10,7 +10,7 @@
 
 Tools like this already exist. DuoInput was built with a few rules of its own:
 
-- **Zero dependencies.** The Windows side is plain C# 5 compiled with the `csc.exe` that ships inside Windows. The Mac side is plain Swift. No runtimes, no frameworks, no package managers, no installer. The Windows build is a single ~250 KB `.exe`.
+- **Zero dependencies.** The Windows side is plain C# 5 compiled with the `csc.exe` that ships inside Windows. The Mac side is plain Swift. No runtimes, no frameworks, no package managers, no installer. The Windows build is a single `.exe`.
 - **Every byte is readable.** About 8,000 lines in total (≈4,200 C#, ≈3,900 Swift). The wire protocol is written down byte by byte, with test vectors both sides check against.
 - **Works where the others give up.**
   - The Windows lock screen, the password prompt and UAC dialogs, through a small SYSTEM-level helper.
@@ -43,6 +43,23 @@ Tools like this already exist. DuoInput was built with a few rules of its own:
 1. Download `DuoInput.exe` from [Releases](../../releases) and run it. The file is not code-signed yet. If SmartScreen appears, click *More info → Run anyway*.
 2. Right-click the tray icon → **开机自启（装到本机）** (start at login / install), then click *Yes* on the UAC prompt. This installs to `C:\Program Files\DuoInput` and creates two scheduled tasks: the main app, which runs elevated so it can control admin windows, and a SYSTEM helper for the lock screen and UAC.
 3. On first run the settings window opens. Enter the Mac's address, which the Mac menu bar shows under **本机地址**.
+
+#### Virtual mouse (optional)
+
+If clicks still work but the Windows pointer disappears when you switch a KVM to your Mac, the switch may have disconnected the PC's last physical mouse. The virtual mouse keeps a mouse device present so Windows can display its native pointer. Skip this step if the pointer stays visible.
+
+**Install it once per Windows installation. It stays active after a restart.** The driver comes with `DuoInput.exe`. To install it, open **设置** (Settings) from the Windows tray, select **安装虚拟鼠标** (Install virtual mouse) and approve the administrator prompt. Look for **已就绪** (Ready). Launching DuoInput alone does not install the driver.
+
+| What changed? | Do I need to install it again? |
+|---|---|
+| Restarted the PC or powered it off and back on | No. Windows loads the device automatically. |
+| Switched the KVM or unplugged the physical mouse | No. |
+| Quit, updated or reinstalled the DuoInput app | No. The virtual mouse stays installed. |
+| Moved to a new PC, did a clean install of Windows or removed the virtual mouse | Install it once on that system if needed. |
+
+After a restart, check the status in the lower left of Settings. To remove DuoInput completely, reconnect a physical mouse, select **卸载虚拟鼠标** (Uninstall virtual mouse) in Settings, then uninstall the app.
+
+The driver uses local signing. Only install it from a trusted personal build. See the [driver guide (Chinese)](windows/virtual-mouse/README.md) for requirements and troubleshooting.
 
 ### Mac
 

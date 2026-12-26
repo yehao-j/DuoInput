@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using System.Threading.Tasks;
 
 namespace DuoInput
 {
@@ -65,6 +66,10 @@ namespace DuoInput
         LayoutPanel layout; CheckBox swap, corners, invV, invH, cText, cImg, cFiles, debug; TrackBar speed, scroll; ComboBox crossMod; NumericUpDown limit; TextBox addrs;
         Label speedL, scrollL;
 
+        readonly Button mouseButton = new Button();
+        readonly Label mouseStatus = new Label();
+        int mouseState = -1;
+
         SettingsForm()
         {
             Settings s = Settings.Current;
@@ -96,10 +101,56 @@ namespace DuoInput
             addrs = new TextBox(); addrs.Text = string.Join(", ", s.peerAddrs.ToArray()); addrs.SetBounds(12, y, 496, 24); Controls.Add(addrs); y += 34;
             debug = Chk("调试口（127.0.0.1:24811，只给测试用）", s.debugPort, 12, y); debug.Enabled = Program.DebugAllowed; y += 34;
 
+            mouseButton.SetBounds(12, y, 136, 32);
+            mouseButton.Text = "虚拟鼠标"; mouseButton.Enabled = false;
+            mouseButton.Click += delegate { UpdateMouse(true); };
+            mouseStatus.SetBounds(156, y, 152, 32); mouseStatus.TextAlign = ContentAlignment.MiddleLeft;
+            Controls.Add(mouseButton); Controls.Add(mouseStatus);
+            Shown += delegate { UpdateMouse(false); };
+
             Button ok = new Button(); ok.Text = "保存"; ok.SetBounds(316, y, 90, 32); ok.Click += delegate { Save(); Close(); };
             Button cancel = new Button(); cancel.Text = "取消"; cancel.SetBounds(418, y, 90, 32); cancel.Click += delegate { Close(); };
             Controls.Add(ok); Controls.Add(cancel); AcceptButton = ok; CancelButton = cancel;
             ClientSize = new Size(520, y + 46);
+        }
+
+        async void UpdateMouse(bool clicked)
+        {
+            bool install = mouseState == VirtualMouse.Missing;
+            bool change = clicked && (install || mouseState == VirtualMouse.Ready || mouseState == VirtualMouse.Incomplete);
+            mouseButton.Enabled = false;
+            mouseStatus.Text = change ? (install ? "正在安装…" : "正在卸载…") : "正在检测…";
+            try
+            {
+                if (change)
+                {
+                    int result = await Task.Run(() => SystemHelper.RunElevated(install ? "--mouse-install" : "--mouse-remove"));
+                    if (IsDisposed) return;
+                    if (result == -1 || result == VirtualMouse.Cancelled) return;
+                    if (result == VirtualMouse.Restart || result == VirtualMouse.Incomplete) { mouseState = result; return; }
+                    mouseStatus.Text = "正在检测…";
+                }
+                mouseState = await Task.Run(() => VirtualMouse.Status());
+            }
+            catch (Exception e) { Log.W("虚拟鼠标：" + e.Message); mouseState = 1; }
+            finally
+            {
+                if (!IsDisposed) ShowMouseState();
+            }
+        }
+
+        void ShowMouseState()
+        {
+            mouseButton.Enabled = true;
+            switch (mouseState)
+            {
+                case VirtualMouse.Ready: mouseButton.Text = "卸载虚拟鼠标"; mouseStatus.Text = "已就绪"; break;
+                case VirtualMouse.Missing: mouseButton.Text = "安装虚拟鼠标"; mouseStatus.Text = "未安装"; break;
+                case VirtualMouse.Incomplete: mouseButton.Text = "清理虚拟鼠标"; mouseStatus.Text = "安装不完整"; break;
+                case VirtualMouse.Restart: mouseButton.Text = "重新检测"; mouseStatus.Text = "请重启 Windows"; break;
+                case VirtualMouse.Unsupported: mouseButton.Text = "虚拟鼠标"; mouseButton.Enabled = false; mouseStatus.Text = "此系统不支持"; break;
+                default: mouseButton.Text = "重新检测"; mouseStatus.Text = "检测失败，请查看日志"; break;
+            }
         }
 
         Label Lbl(string t, int x, int y, bool bold)

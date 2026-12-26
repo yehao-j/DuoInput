@@ -125,7 +125,7 @@ exit 0
 EOF
 } | python3 -I -c 'import sys,base64; print(base64.b64encode(sys.stdin.read().encode("utf-16-le")).decode("ascii"))')
 
-tar -cf - -C "$HERE" build.cmd app.ico app.manifest src \
+tar -cf - -C "$HERE" build.cmd app.ico app.manifest src virtual-mouse \
   | ssh "${SSH_OPTS[@]}" "$TARGET" "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $SYNC_B64"
 
 echo "==> 在笔记本上编译并安装重启（失败时不会动已装好的旧版）"

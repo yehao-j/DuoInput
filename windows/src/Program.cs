@@ -35,6 +35,8 @@ namespace DuoInput
                     SecureDirFirst();
                     if (args.Length < 4) return 2;
                     Trust.Add(args[1], args[2], args[3]); return 0;
+                case "--mouse-install": return VirtualMouse.Change(true);
+                case "--mouse-remove": return VirtualMouse.Change(false);
                 case "--install": SecureDirFirst(); Log.Name = "install"; return SystemHelper.Install();
                 case "--uninstall": SecureDirFirst(); Log.Name = "install"; return SystemHelper.Uninstall();
                 case "--system-launcher": Log.Dir = SystemLogDir(); Log.Name = "system-launcher"; return SystemHelper.Launcher();
