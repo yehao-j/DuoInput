@@ -52,7 +52,7 @@ final class Core: NSObject, PeerConnDelegate {
     private var localHeldVKs = Set<UInt16>()
     private var localHeldMods = Set<UInt16>()
 
-    // 被控时检测本机真实输入
+    // 被控时仅本机鼠标或触控板操作会收回控制，键盘输入照常交给 Mac。
     private var takeoverAccum = 0.0
     private var takeoverAccumAt: TimeInterval = 0
 
@@ -493,7 +493,7 @@ final class Core: NSObject, PeerConnDelegate {
             takeoverAccumAt = now
             takeoverAccum += abs(e.getDoubleValueField(.mouseEventDeltaX)) + abs(e.getDoubleValueField(.mouseEventDeltaY))
             if takeoverAccum > 3 { takeover() }
-        case .keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
             takeover()
         default: break
         }
