@@ -8,39 +8,81 @@ import Carbon
 
 // MARK: - 菜单栏
 
-private final class StatusLabelView: NSView {
-    var dotColor: NSColor = .secondaryLabelColor { didSet { needsDisplay = true } }
-    var bottomColor: NSColor = .labelColor { didSet { needsDisplay = true } }
-    var topText = "键鼠" { didSet { needsDisplay = true } }
-    var bottomText = "--" { didSet { needsDisplay = true } }
+private final class StatusIconView: NSView {
+    static let width: CGFloat = 64
+    enum Latency: String {
+        case pending = "测量中", low = "低延迟", high = "高延迟"
 
-    override var isFlipped: Bool { true }
+        init(milliseconds: Int) {
+            self = milliseconds < 0 ? .pending : (milliseconds < 30 ? .low : .high)
+        }
+    }
+    enum Signal: Equatable {
+        case offline
+        case connected(Core.Mode, Latency)
+    }
+
+    var signal: Signal = .offline {
+        didSet { if oldValue != signal { needsDisplay = true } }
+    }
+    private let apple = NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 18.5, weight: .regular)
+            .applying(.init(paletteColors: [.textColor])))
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        let topFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
-        let bottomFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-        let topAttrs: [NSAttributedString.Key: Any] = [.font: topFont, .foregroundColor: NSColor.labelColor]
-        let bottomAttrs: [NSAttributedString.Key: Any] = [.font: bottomFont, .foregroundColor: bottomColor]
-        let topSize = (topText as NSString).size(withAttributes: topAttrs)
-        let dotSize: CGFloat = 5.5
-        let gap: CGFloat = 3
-        let startX = (bounds.width - dotSize - gap - topSize.width) / 2
-        let topCenterY = bounds.height * 0.28
-        dotColor.setFill()
-        NSBezierPath(ovalIn: NSRect(x: startX, y: topCenterY - dotSize / 2, width: dotSize, height: dotSize)).fill()
-        (topText as NSString).draw(at: NSPoint(x: startX + dotSize + gap, y: topCenterY - topSize.height / 2), withAttributes: topAttrs)
+        // 横向中心固定在 10.5、32、53.5 pt。为平衡视觉重心，Apple 上移、Windows 下移各 0.5 pt。
+        let x = bounds.midX, y = bounds.midY
+        let logoScale: CGFloat = 0.945
+        let appleCenter = NSPoint(x: x - 21.5, y: y + 0.5)
+        let windowsCenter = NSPoint(x: x + 21.5, y: y - 0.5)
+        apple?.draw(in: NSRect(x: appleCenter.x - 9 * logoScale, y: appleCenter.y - 11 * logoScale,
+                               width: 18 * logoScale, height: 22 * logoScale))
+        NSColor.textColor.setFill()
+        let pane = 7 * logoScale
+        for dx: CGFloat in [-7.5, 0.5] {
+            for dy: CGFloat in [-7.5, 0.5] {
+                NSRect(x: windowsCenter.x + dx * logoScale, y: windowsCenter.y + dy * logoScale,
+                       width: pane, height: pane).fill()
+            }
+        }
 
-        let bottomSize = (bottomText as NSString).size(withAttributes: bottomAttrs)
-        let bottomCenterY = bounds.height * 0.75
-        (bottomText as NSString).draw(at: NSPoint(x: (bounds.width - bottomSize.width) / 2, y: bottomCenterY - bottomSize.height / 2), withAttributes: bottomAttrs)
+        let mode: Core.Mode
+        switch signal {
+        case .offline:
+            mode = .local
+            NSColor.systemRed.setFill()
+        case let .connected(currentMode, latency):
+            mode = currentMode
+            switch latency {
+            case .pending, .low: NSColor.systemGreen.set()
+            case .high: NSColor.systemOrange.set()
+            }
+        }
+        if mode == .local {
+            NSBezierPath(ovalIn: NSRect(x: x - 5, y: y - 5, width: 10, height: 10)).fill()
+            return
+        }
+        let path = NSBezierPath()
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.lineWidth = 2.7
+        let direction: CGFloat = mode == .controlling ? 1 : -1
+        let tip = NSPoint(x: x + direction * 4.85, y: y)
+        path.move(to: NSPoint(x: x - direction * 4.85, y: y))
+        path.line(to: tip)
+        path.move(to: NSPoint(x: x + direction * 0.8, y: y + 3.9))
+        path.line(to: tip)
+        path.line(to: NSPoint(x: x + direction * 0.8, y: y - 3.9))
+        path.stroke()
     }
 }
 
 final class StatusUI: NSObject, NSMenuDelegate {
     unowned let core: Core
-    private let item = NSStatusBar.system.statusItem(withLength: 62)
-    private let labelView = StatusLabelView()
+    private let item = NSStatusBar.system.statusItem(withLength: StatusIconView.width)
+    private let iconView = StatusIconView()
     private let menu = NSMenu()
     private let stateLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let latencyLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -50,7 +92,6 @@ final class StatusUI: NSObject, NSMenuDelegate {
     private var loginItem: NSMenuItem!
     private var settingsWindow: NSWindow?
     private var model: SettingsModel?
-    private var lastTitle = ""
     private var notifyAuthorized = false
 
     init(core: Core) { self.core = core }
@@ -69,9 +110,10 @@ final class StatusUI: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: "退出 DuoInput", action: #selector(quit), keyEquivalent: "q").target = self
         item.menu = menu
         if let btn = item.button {
-            labelView.frame = btn.bounds
-            labelView.autoresizingMask = [.width, .height]
-            btn.addSubview(labelView)
+            iconView.frame = btn.bounds
+            iconView.autoresizingMask = [.width, .height]
+            btn.addSubview(iconView)
+            btn.setAccessibilityLabel("DuoInput")
         }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
             DispatchQueue.main.async { self.notifyAuthorized = ok }
@@ -79,46 +121,28 @@ final class StatusUI: NSObject, NSMenuDelegate {
         update()
     }
 
-    private enum Look { case off, on, active, warn }
-
     func update() {
-        let look: Look
-        var top = "键鼠"
-        if !core.tapOK {
-            look = .warn; top = "键鼠 !"
-        } else if core.mainConn?.isReady != true {
-            look = .off
-        } else if core.mode == .controlling {
-            look = .active; top = "键鼠→Win"
-        } else if core.mode == .controlled {
-            look = .active; top = "键鼠←Win"
+        let signal: StatusIconView.Signal
+        let status: String
+        if core.mainConn?.isReady != true {
+            signal = .offline
+            status = "未连接"
         } else {
-            look = .on
+            let latency = StatusIconView.Latency(milliseconds: core.rttMs)
+            signal = .connected(core.mode, latency)
+            let mode: String
+            switch core.mode {
+            case .local: mode = "已连接"
+            case .controlling: mode = "Mac 控制 Windows"
+            case .controlled: mode = "Windows 控制 Mac"
+            }
+            status = mode + "，" + latency.rawValue
         }
-        let connected = core.mainConn?.isReady == true && core.rttMs >= 0
-        let bottom = connected ? "\(core.rttMs)ms" : "--"
-        let bottomColor: NSColor
-        if connected, core.rttMs >= 100 {
-            bottomColor = NSColor(red: 1.0, green: 0.36, blue: 0.08, alpha: 1)
-        } else if connected, core.rttMs >= 30 {
-            bottomColor = .systemYellow
-        } else {
-            bottomColor = .labelColor
+        iconView.signal = signal
+        if item.button?.toolTip != status {
+            item.button?.toolTip = status
+            item.button?.setAccessibilityValue(status)
         }
-        let color: NSColor
-        switch look {
-        case .off: color = .secondaryLabelColor
-        case .on: color = .systemGreen
-        case .active: color = .systemBlue
-        case .warn: color = .systemRed
-        }
-        let key = "\(color)|\(top)|\(bottom)|\(bottomColor)"
-        guard key != lastTitle else { return }
-        lastTitle = key
-        labelView.dotColor = color
-        labelView.bottomColor = bottomColor
-        labelView.topText = top
-        labelView.bottomText = bottom
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -130,7 +154,10 @@ final class StatusUI: NSObject, NSMenuDelegate {
         switch core.mode {
         case .controlling: latencyLine.title = "正在控制 Windows（⌃⌥⇧Esc 立刻拉回）"
         case .controlled: latencyLine.title = "Windows 正在控制这台 Mac"
-        case .local: latencyLine.title = "Windows 在 Mac 的\(sideName(core.settings.peerSide))边" + (core.rttMs >= 0 ? "，延迟 \(core.rttMs) ms" : "")
+        case .local: latencyLine.title = "Windows 在 Mac 的\(sideName(core.settings.peerSide))边"
+        }
+        if core.mainConn?.isReady == true, core.rttMs >= 0 {
+            latencyLine.title += "，延迟 \(core.rttMs) ms"
         }
         let cs = core.clip.statusText
         clipLine.title = cs.isEmpty ? "剪贴板同步：正常" : cs
