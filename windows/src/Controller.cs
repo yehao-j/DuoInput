@@ -351,7 +351,7 @@ namespace DuoInput
                 remoteHeld.Clear(); remoteMap.Clear();
             }
             if (sendLeave) Peer.Out.Add(Msg.LEAVE, null);
-            POINT p = s.EntryPoint(Settings.Current.PeerSide, pos, 2);
+            POINT p = s.EntryPoint(Settings.Current.PeerSide, pos, 30);
             Native.SetCursorPos(p.X, p.Y);
             Inject.ControlAsync(false, p.X, p.Y);
             ThreadPool.QueueUserWorkItem(delegate
@@ -372,7 +372,8 @@ namespace DuoInput
         public static void ForceLocal(string why) { ExitRemote(lastPos, true, why); }
         public static void Rescue() { ExitRemote(lastPos, true, "救命热键"); }
 
-        public static void ResetTakeover() { takeoverDist = 0; havePhys = false; }
+        static int takeoverTick;
+        public static void ResetTakeover() { takeoverDist = 0; takeoverTick = 0; havePhys = false; }
 
         static void HandleRemoteMouse(int msg, MSLLHOOKSTRUCT m)
         {
@@ -408,15 +409,24 @@ namespace DuoInput
 
         static void PhysicalWhileControlled(int msg, POINT pt)
         {
-            bool trigger = false;
+            string why = null;
+            int now = Environment.TickCount;
             if (msg == Native.WM_MOUSEMOVE)
             {
+                // 鼠标传感器/触控板微动不能跨时间累加：只看 0.5s 窗口内累计超过 20px 的真实移动
+                if (unchecked(now - takeoverTick) > 500) { takeoverDist = 0; havePhys = false; }
+                takeoverTick = now;
                 if (havePhys) takeoverDist += Math.Abs(pt.X - lastPhys.X) + Math.Abs(pt.Y - lastPhys.Y);
                 lastPhys = pt; havePhys = true;
-                if (takeoverDist > 4) trigger = true;
+                if (takeoverDist > 20) why = "鼠标移动累计 " + (int)takeoverDist + "px";
             }
-            else trigger = true;
-            if (trigger) { takeoverDist = 0; havePhys = false; ThreadPool.QueueUserWorkItem(delegate { Receiver.Takeover(); }); }
+            else why = "鼠标按键/滚轮 msg=" + msg;
+            if (why != null)
+            {
+                takeoverDist = 0; takeoverTick = 0; havePhys = false;
+                int gen = Receiver.EnterGen; string cap = why;
+                ThreadPool.QueueUserWorkItem(delegate { Receiver.Takeover(gen, cap); });
+            }
         }
 
         static void DropStripCheck(int msg, POINT pt)
@@ -483,7 +493,11 @@ namespace DuoInput
                     }
                     return true;
                 }
-                if (mode == Mode.Controlled && !injected) ThreadPool.QueueUserWorkItem(delegate { Receiver.Takeover(); });
+                if (mode == Mode.Controlled && !injected)
+                {
+                    int gen = Receiver.EnterGen; uint vkCap = vkCode; uint flCap = kflags;
+                    ThreadPool.QueueUserWorkItem(delegate { Receiver.Takeover(gen, "键盘 vk=0x" + vkCap.ToString("X2") + " flags=" + flCap.ToString("x2")); });
+                }
             }
             catch (Exception e) { Log.E("键盘钩子出错：" + e.Message); }
             return false;

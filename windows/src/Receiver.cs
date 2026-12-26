@@ -13,7 +13,10 @@ namespace DuoInput
         static double vx, vy;
         static readonly HashSet<uint> heldKeys = new HashSet<uint>();
         static readonly HashSet<int> heldButtons = new HashSet<int>();
-        static double wheelAccV, wheelAccH;
+        static double wheelAccV, wheelAccH, outAcc;
+        static int outAccTick;
+        static int enterGen;
+        public static int EnterGen { get { lock (g) return enterGen; } }
         public static StreamWriter InjectLog;  // 调试：注入记录
 
         static void L(string s) { StreamWriter w = InjectLog; if (w != null) lock (w) { w.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + s); w.Flush(); } }
@@ -27,10 +30,11 @@ namespace DuoInput
                 if (Peer.Mode == Mode.Remote) Controller.ForceLocal("对方进入了本机");
                 sc = Screens.Load();
                 Side side = Settings.Current.PeerSide;
-                POINT p = sc.EntryPoint(side, pos, 2);
-                vx = p.X; vy = p.Y;
+                POINT p = sc.EntryPoint(side, pos, 24);
+                vx = p.X; vy = p.Y; outAcc = 0;
                 ReleaseAllLocked();
                 Peer.Mode = Mode.Controlled;
+                enterGen++;
                 Controller.ResetTakeover();
                 List<INPUT> l = new List<INPUT>(); l.Add(Inject.MoveAbs(p.X, p.Y));
                 for (int i = 0; i < 8; i++)
@@ -52,16 +56,26 @@ namespace DuoInput
                 double nx = vx + dx * scale, ny = vy + dy * scale;
                 POINT c = sc.Clamp(nx, ny);
                 Side side = Settings.Current.PeerSide;
-                bool pushOut = false;
+                double outStep = 0;
                 switch (side)
                 {
-                    case Side.Right: pushOut = nx > c.X + 0.5; break;
-                    case Side.Left: pushOut = nx < c.X - 0.5; break;
-                    case Side.Bottom: pushOut = ny > c.Y + 0.5; break;
-                    case Side.Top: pushOut = ny < c.Y - 0.5; break;
+                    case Side.Right: outStep = (nx - c.X); break;
+                    case Side.Left: outStep = (c.X - nx); break;
+                    case Side.Bottom: outStep = (ny - c.Y); break;
+                    case Side.Top: outStep = (c.Y - ny); break;
                 }
-                if (pushOut && heldButtons.Count == 0 && sc.AtOuterEdge(c.X, c.Y, side, 0))
+                int now = Environment.TickCount;
+                if (unchecked(now - outAccTick) > 400) outAcc = 0;
+                if (outStep > 0 && heldButtons.Count == 0 && sc.AtOuterEdge(c.X, c.Y, side, 0))
                 {
+                    outAccTick = now;
+                    outAcc += outStep;
+                }
+                else if (outStep < 0) outAcc = 0;
+                // 贴边后仍需持续向外推 60px 才退回对方，避免刚进来或微调光标时弹回
+                if (outAcc > 60)
+                {
+                    outAcc = 0;
                     float pos = sc.PosOnEdge(c.X, c.Y, side);
                     ReleaseAllLocked();
                     Peer.Mode = Mode.Local;
@@ -73,8 +87,9 @@ namespace DuoInput
                 }
                 bool clamped = Math.Abs(nx - c.X) > 0.5 || Math.Abs(ny - c.Y) > 0.5;
                 vx = clamped ? c.X : nx; vy = clamped ? c.Y : ny;
-                Inject.Send(Inject.MoveAbs((int)Math.Round(vx), (int)Math.Round(vy)));
-                L("MOVE " + dx.ToString("0.##") + "," + dy.ToString("0.##") + " → " + (int)Math.Round(vx) + "," + (int)Math.Round(vy));
+                int tx = (int)Math.Round(vx), ty = (int)Math.Round(vy);
+                Inject.Send(Inject.MoveAbs(tx, ty));
+                L("MOVE " + dx.ToString("0.##") + "," + dy.ToString("0.##") + " → " + tx + "," + ty);
             }
         }
 
@@ -148,27 +163,28 @@ namespace DuoInput
 
         public static void OnLeave()
         {
-            lock (g) { ReleaseAllLocked(); if (Peer.Mode == Mode.Controlled) Peer.Mode = Mode.Local; L("LEAVE"); }
+            lock (g) { enterGen++; ReleaseAllLocked(); if (Peer.Mode == Mode.Controlled) Peer.Mode = Mode.Local; L("LEAVE"); }
             Tray.Refresh();
         }
 
-        /// 本机有人摸了真实键鼠
-        public static void Takeover()
+        /// 本机有人摸了真实键鼠；gen 用于丢弃进入前已排队、晚于本次 ENTER 执行的旧任务
+        public static void Takeover(int gen, string why)
         {
             lock (g)
             {
-                if (Peer.Mode != Mode.Controlled) return;
+                if (Peer.Mode != Mode.Controlled || gen != enterGen) return;
                 ReleaseAllLocked(); Peer.Mode = Mode.Local;
+                enterGen++;
                 Peer.Out.Add(Msg.TAKEOVER, null);
-                L("TAKEOVER");
+                L("TAKEOVER " + why);
             }
-            Log.I("本机有人操作，收回控制");
+            Log.I("本机有人操作，收回控制（" + why + "）");
             Tray.Refresh();
         }
 
         public static void OnDisconnected()
         {
-            lock (g) { ReleaseAllLocked(); if (Peer.Mode == Mode.Controlled) Peer.Mode = Mode.Local; }
+            lock (g) { enterGen++; ReleaseAllLocked(); if (Peer.Mode == Mode.Controlled) Peer.Mode = Mode.Local; }
         }
 
         public static void ReleaseAll() { lock (g) ReleaseAllLocked(); }

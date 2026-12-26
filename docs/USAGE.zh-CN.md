@@ -42,6 +42,8 @@
 | 剪贴板文件缓存（留最近 3 份） | `C:\ProgramData\DuoInput\clip\` | `%LOCALAPPDATA%\DuoInput\clip\` | `~/Library/Caches/DuoInput/clip/` |
 
 ## 五、常见问题
+
+- **KVM 切到 Mac 后，Windows 能点击但没有光标**。如果切换器会断开最后一只鼠标，可以在 Windows 单独安装 [DuoInput 虚拟鼠标](../windows/virtual-mouse/README.md)，让系统继续显示原生指针。
 - **一直灰色连不上**：看两台是不是同一个 Wi-Fi；不在同一网络时会自动走 Tailscale（两台都要开着 Tailscale）。设置里的「Mac 的地址」第一个是局域网 IP，后面是 Tailscale IP。
 - **Mac 上动不了 / 菜单栏红色**：辅助功能权限没开或失效，菜单栏 →「权限检查」。
 - **Mac 输密码时笔记本打字没反应**：Mac 有「安全输入」（密码框）开着时会这样，菜单栏会提示。

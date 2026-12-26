@@ -16,8 +16,14 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # 默认 Apple 芯片和 Intel 各编一份合成通用版；本地快速部署可用 DUO_MAC_ARCHS 指定只编本机架构
 ARCHS="${DUO_MAC_ARCHS:-arm64 x86_64}"
 BINS=()
+PLUGIN_DIR="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
+PLUGIN_ARGS=()
+if [[ -d "$PLUGIN_DIR" ]]; then
+  PLUGIN_ARGS=(-plugin-path "$PLUGIN_DIR")
+fi
 for arch in $ARCHS; do
   swiftc -O -swift-version 5 -target $arch-apple-macos13.0 \
+    ${PLUGIN_ARGS[@]+"${PLUGIN_ARGS[@]}"} \
     -module-name DuoInput \
     Sources/*.swift \
     -o "build/DuoInput-$arch"

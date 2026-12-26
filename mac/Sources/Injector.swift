@@ -100,6 +100,8 @@ final class Injector {
     private let src: CGEventSource? = CGEventSource(stateID: .privateState)
     private(set) var pos = CGPoint.zero
     private var fx: Double = 0, fy: Double = 0       // 小数部分累计
+    private var outAcc: CGFloat = 0
+    private var outAccAt: TimeInterval = 0
     private(set) var heldKeys = Set<UInt32>()        // 注入过且没抬起的 HID usage（不含修饰键）
     private var heldModVKs = Set<UInt16>()
     private(set) var heldButtons = Set<UInt8>()
@@ -170,7 +172,8 @@ final class Injector {
 
     func enter(side: String, pos p: Double, mods: UInt32) {
         Screens.refresh()
-        pos = Screens.pointOnEdge(side: side, pos: p, inset: 1)
+        outAcc = 0
+        pos = Screens.pointOnEdge(side: side, pos: p, inset: 20)
         fx = 0; fy = 0
         moveTo(pos, dx: 0, dy: 0)
         for bit in 0..<8 where mods & (1 << UInt32(bit)) != 0 {
@@ -212,7 +215,24 @@ final class Injector {
         if target.x < d.minX { exited = "left" } else if target.x >= d.maxX { exited = "right" }
         if target.y < d.minY { exited = exited ?? "top" } else if target.y >= d.maxY { exited = exited ?? "bottom" }
         if let ex = exited, ex == peerSide, heldButtons.isEmpty, !Screens.hasNeighbor(of: d, side: ex, at: cur) {
-            return Screens.edgePos(cur, side: ex)
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - outAccAt > 0.4 { outAcc = 0 }
+            outAccAt = now
+            // 只有朝对方一侧持续推出累计超过 40pt 才回交，刚进入或贴边微调不弹回
+            let step: CGFloat
+            switch ex {
+            case "left": step = -CGFloat(dx) * s
+            case "right": step = CGFloat(dx) * s
+            case "top": step = -CGFloat(dy) * s
+            default: step = CGFloat(dy) * s
+            }
+            outAcc = step > 0 ? outAcc + step : 0
+            if outAcc > 40 {
+                outAcc = 0
+                return Screens.edgePos(cur, side: ex)
+            }
+        } else {
+            outAcc = 0
         }
         moveTo(Screens.clamp(target, to: d), dx: ix, dy: iy)
         return nil

@@ -8,9 +8,39 @@ import Carbon
 
 // MARK: - 菜单栏
 
+private final class StatusLabelView: NSView {
+    var dotColor: NSColor = .secondaryLabelColor { didSet { needsDisplay = true } }
+    var bottomColor: NSColor = .labelColor { didSet { needsDisplay = true } }
+    var topText = "键鼠" { didSet { needsDisplay = true } }
+    var bottomText = "--" { didSet { needsDisplay = true } }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let topFont = NSFont.systemFont(ofSize: 9.5, weight: .medium)
+        let bottomFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        let topAttrs: [NSAttributedString.Key: Any] = [.font: topFont, .foregroundColor: NSColor.labelColor]
+        let bottomAttrs: [NSAttributedString.Key: Any] = [.font: bottomFont, .foregroundColor: bottomColor]
+        let topSize = (topText as NSString).size(withAttributes: topAttrs)
+        let dotSize: CGFloat = 5.5
+        let gap: CGFloat = 3
+        let startX = (bounds.width - dotSize - gap - topSize.width) / 2
+        let topCenterY = bounds.height * 0.28
+        dotColor.setFill()
+        NSBezierPath(ovalIn: NSRect(x: startX, y: topCenterY - dotSize / 2, width: dotSize, height: dotSize)).fill()
+        (topText as NSString).draw(at: NSPoint(x: startX + dotSize + gap, y: topCenterY - topSize.height / 2), withAttributes: topAttrs)
+
+        let bottomSize = (bottomText as NSString).size(withAttributes: bottomAttrs)
+        let bottomCenterY = bounds.height * 0.75
+        (bottomText as NSString).draw(at: NSPoint(x: (bounds.width - bottomSize.width) / 2, y: bottomCenterY - bottomSize.height / 2), withAttributes: bottomAttrs)
+    }
+}
+
 final class StatusUI: NSObject, NSMenuDelegate {
     unowned let core: Core
-    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private let item = NSStatusBar.system.statusItem(withLength: 62)
+    private let labelView = StatusLabelView()
     private let menu = NSMenu()
     private let stateLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let latencyLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -38,6 +68,11 @@ final class StatusUI: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出 DuoInput", action: #selector(quit), keyEquivalent: "q").target = self
         item.menu = menu
+        if let btn = item.button {
+            labelView.frame = btn.bounds
+            labelView.autoresizingMask = [.width, .height]
+            btn.addSubview(labelView)
+        }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { ok, _ in
             DispatchQueue.main.async { self.notifyAuthorized = ok }
         }
@@ -48,22 +83,28 @@ final class StatusUI: NSObject, NSMenuDelegate {
 
     func update() {
         let look: Look
-        var text = "键鼠"
+        var top = "键鼠"
         if !core.tapOK {
-            look = .warn; text = "键鼠 !"
+            look = .warn; top = "键鼠 !"
         } else if core.mainConn?.isReady != true {
             look = .off
         } else if core.mode == .controlling {
-            look = .active; text = "键鼠 → Win"
+            look = .active; top = "键鼠→Win"
         } else if core.mode == .controlled {
-            look = .active; text = "键鼠 ← Win"
+            look = .active; top = "键鼠←Win"
         } else {
             look = .on
         }
-        if core.mainConn?.isReady == true, core.rttMs >= 0 { text += " \(core.rttMs)ms" }
-        let key = "\(look)|\(text)"
-        guard key != lastTitle else { return }
-        lastTitle = key
+        let connected = core.mainConn?.isReady == true && core.rttMs >= 0
+        let bottom = connected ? "\(core.rttMs)ms" : "--"
+        let bottomColor: NSColor
+        if connected, core.rttMs >= 100 {
+            bottomColor = NSColor(red: 1.0, green: 0.36, blue: 0.08, alpha: 1)
+        } else if connected, core.rttMs >= 30 {
+            bottomColor = .systemYellow
+        } else {
+            bottomColor = .labelColor
+        }
         let color: NSColor
         switch look {
         case .off: color = .secondaryLabelColor
@@ -71,9 +112,13 @@ final class StatusUI: NSObject, NSMenuDelegate {
         case .active: color = .systemBlue
         case .warn: color = .systemRed
         }
-        let s = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: color, .font: NSFont.systemFont(ofSize: 11)])
-        s.append(NSAttributedString(string: text, attributes: [.font: NSFont.menuBarFont(ofSize: 0)]))
-        item.button?.attributedTitle = s
+        let key = "\(color)|\(top)|\(bottom)|\(bottomColor)"
+        guard key != lastTitle else { return }
+        lastTitle = key
+        labelView.dotColor = color
+        labelView.bottomColor = bottomColor
+        labelView.topText = top
+        labelView.bottomText = bottom
     }
 
     func menuWillOpen(_ menu: NSMenu) {

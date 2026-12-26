@@ -279,7 +279,7 @@ final class Core: NSObject, PeerConnDelegate {
         flushMoves()
         if sendLeave { send(MsgType.LEAVE, Data()) }
         mode = .local
-        let p = Screens.pointOnEdge(side: settings.peerSide, pos: returnPos ?? enterPos, inset: 3)
+        let p = Screens.pointOnEdge(side: settings.peerSide, pos: returnPos ?? enterPos, inset: 30)
         showCursor(at: p)
         // 对方那边松开了；本机物理还按着的修饰键补按下，组合键能接着用
         let hid = CGEventSource.flagsState(.hidSystemState).rawValue
