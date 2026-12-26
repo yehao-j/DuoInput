@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace DuoInput
@@ -87,21 +88,29 @@ namespace DuoInput
         {
             lock (Gate)
             {
-                try
+                string json = null;
+                for (int i = 0; i < 5; i++)
                 {
-                    if (File.Exists(Paths.SettingsFile))
+                    try { if (File.Exists(Paths.SettingsFile)) { json = File.ReadAllText(Paths.SettingsFile, Encoding.UTF8); break; } }
+                    catch { Thread.Sleep(50); }
+                }
+                if (json != null)
+                {
+                    try
                     {
-                        Settings s = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(Paths.SettingsFile, Encoding.UTF8));
+                        Settings s = new JavaScriptSerializer().Deserialize<Settings>(json);
                         if (s != null)
                         {
                             if (s.peerAddrs == null) s.peerAddrs = new List<string>();
                             if (Array.IndexOf(new string[] { "left", "right", "top", "bottom" }, s.peerSide) < 0) s.peerSide = "right";
-                            Current = s; s.Save(); return s;
+                            Current = s; return s; // 读的时候不要顺手 Save：多进程同时启动会互相抢文件
                         }
                     }
+                    catch (Exception e) { Log.W("设置文件解析失败，本次用默认值（不覆盖原文件）：" + e.Message); }
                 }
-                catch (Exception e) { Log.W("设置文件读不了，用默认值：" + e.Message); }
-                Current = new Settings(); Current.Save(); return Current;
+                Current = new Settings();
+                if (!File.Exists(Paths.SettingsFile)) try { Current.Save(); } catch { }
+                return Current;
             }
         }
 
@@ -109,11 +118,20 @@ namespace DuoInput
         {
             lock (Gate)
             {
-                Directory.CreateDirectory(Paths.Roaming);
-                string tmp = Paths.SettingsFile + ".tmp";
-                File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false));
-                if (File.Exists(Paths.SettingsFile)) File.Replace(tmp, Paths.SettingsFile, null);
-                else File.Move(tmp, Paths.SettingsFile);
+                for (int i = 0; i < 5; i++)
+                {
+                    string tmp = Paths.SettingsFile + "." + Environment.CurrentManagedThreadId + "." + i + ".tmp";
+                    try
+                    {
+                        Directory.CreateDirectory(Paths.Roaming);
+                        File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false));
+                        if (File.Exists(Paths.SettingsFile)) File.Replace(tmp, Paths.SettingsFile, null);
+                        else File.Move(tmp, Paths.SettingsFile);
+                        return;
+                    }
+                    catch { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } Thread.Sleep(60); }
+                }
+                Log.W("设置保存失败（文件正被其他进程占用）");
             }
         }
 

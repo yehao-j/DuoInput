@@ -41,7 +41,8 @@ namespace DuoInput
         {
             public RawWindow()
             {
-                CreateParams cp = new CreateParams(); cp.Parent = Native.HWND_MESSAGE; CreateHandle(cp);
+                // 消息专用窗口收不到部分驱动的 WM_INPUT：用隐藏的顶层弹出窗口做输入接收器
+                CreateParams cp = new CreateParams(); cp.Style = unchecked((int)0x80000000); cp.Parent = IntPtr.Zero; cp.Width = 0; cp.Height = 0; cp.Caption = "DuoInputRawInput"; CreateHandle(cp);
                 RAWINPUTDEVICE[] d = new RAWINPUTDEVICE[1];
                 d[0].usUsagePage = 1; d[0].usUsage = 2; d[0].dwFlags = Native.RIDEV_INPUTSINK; d[0].hwndTarget = Handle;
                 if (!Native.RegisterRawInputDevices(d, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)))) Log.W("注册原始输入失败 " + Marshal.GetLastWin32Error());
@@ -186,9 +187,11 @@ namespace DuoInput
                 }
                 // 移动时按键状态是准的：漏掉的松开（远控中松开、安全桌面上松开）在这里补正
                 if (msg == Native.WM_MOUSEMOVE && anyButtonDown && !AnyButtonPhysicallyDown()) { buttons = 0; anyButtonDown = false; }
+                int mdx = havePrevLocalPt ? m.pt.X - prevLocalPt.X : 0, mdy = havePrevLocalPt ? m.pt.Y - prevLocalPt.Y : 0;
+                if (msg == Native.WM_MOUSEMOVE) { prevLocalPt = m.pt; havePrevLocalPt = true; }
                 if (msg == Native.WM_MOUSEMOVE && (!injected || AllowInjectedCross) && Peer.Ready && !anyButtonDown)
                 {
-                    if (TryCross(m.pt)) return new IntPtr(1);
+                    if (TryCross(m.pt, mdx, mdy)) return new IntPtr(1);
                 }
             }
             catch (Exception e) { Log.E("鼠标钩子出错：" + e.Message); }
@@ -268,20 +271,33 @@ namespace DuoInput
                 || (Native.GetAsyncKeyState(0x05) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x06) & 0x8000) != 0;
         }
 
-        static bool TryCross(POINT pt)
+        static POINT prevLocalPt; static bool havePrevLocalPt; static int crossBlockLogTick;
+
+        static void LogCrossBlock(string why)
+        {
+            if (unchecked(Environment.TickCount - crossBlockLogTick) < 3000) return;
+            crossBlockLogTick = Environment.TickCount;
+            Log.I("推边未穿越：" + why);
+        }
+
+        static bool TryCross(POINT pt, int mdx, int mdy)
         {
             Screens s; lock (g) s = sc;
             Side side = Settings.Current.PeerSide;
             POINT c = s.Clamp(pt.X, pt.Y);
-            if (!s.AtOuterEdge(c.X, c.Y, side, 0)) return false;
+            if (!s.AtOuterEdge(c.X, c.Y, side, 1)) return false;
             bool beyond = side == Side.Right ? pt.X > c.X : side == Side.Left ? pt.X < c.X : side == Side.Bottom ? pt.Y > c.Y : pt.Y < c.Y;
-            bool rawPush = Environment.TickCount - rawTick < 100 &&
+            bool rawPush = Environment.TickCount - rawTick < 150 &&
                 (side == Side.Right ? rawDx > 0 : side == Side.Left ? rawDx < 0 : side == Side.Bottom ? rawDy > 0 : rawDy < 0);
-            POINT cur; Native.GetCursorPos(out cur);
-            bool alreadyAtEdge = s.AtOuterEdge(cur.X, cur.Y, side, 0);
-            if (!(beyond || (rawPush && alreadyAtEdge))) return false;
-            if (Settings.Current.blockCorners && s.InCorner(c.X, c.Y, 24)) return false;
-            if (!CrossModifierOk()) return false;
+            // 光标到边时常被系统夹在边缘坐标，取本次鼠标位移方向向外作为兜底（和 Mac 端一致）
+            bool movePush = side == Side.Right ? mdx > 0 : side == Side.Left ? mdx < 0 : side == Side.Bottom ? mdy > 0 : mdy < 0;
+            if (!(beyond || rawPush || movePush))
+            {
+                LogCrossBlock("贴边但无向外增量 side=" + side + " pt=" + pt.X + "," + pt.Y + " 位移=" + mdx + "," + mdy + " rawAge=" + (Environment.TickCount - rawTick));
+                return false;
+            }
+            if (Settings.Current.blockCorners && s.InCorner(c.X, c.Y, 24)) { LogCrossBlock("四角防误碰挡住 side=" + side + " pt=" + c.X + "," + c.Y); return false; }
+            if (!CrossModifierOk()) { LogCrossBlock("未按住穿越修饰键（crossModifier=" + Settings.Current.crossModifier + "）"); return false; }
             EnterRemote(s.PosOnEdge(c.X, c.Y, side), s);
             return true;
         }
@@ -329,6 +345,7 @@ namespace DuoInput
             {
                 if (Peer.Mode != Mode.Remote) return;
                 Peer.Mode = Mode.Local;
+                havePrevLocalPt = false;
                 s = sc;
                 foreach (uint u in down) if (KeyMap.IsModifier(u)) repress.Add(u);
                 remoteHeld.Clear(); remoteMap.Clear();
